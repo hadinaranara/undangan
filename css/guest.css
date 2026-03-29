@@ -86,6 +86,23 @@ html[data-bs-theme="dark"] .bg-white-black {
     cursor: pointer;
 }
 
+.guest-envelope-wrapper {
+    width: fit-content;
+    max-width: min(90vw, 28rem);
+    border-color: rgba(var(--bs-secondary-rgb), 0.35) !important;
+    box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.12);
+}
+
+.guest-envelope-label {
+    font-size: 0.8rem;
+    letter-spacing: 0.04em;
+}
+
+.guest-envelope-name {
+    font-size: 1.2rem;
+    line-height: 1.35;
+}
+
 @media screen and (max-width: 992px) {
     .width-loading {
         width: 50%;

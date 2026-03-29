@@ -61,31 +61,29 @@ export const guest = (() => {
      * @returns {void}
      */
     const showGuestName = () => {
-        /**
-         * Make sure "to=" is the last query string.
-         * Ex. ulems.my.id/?id=some-uuid-here&to=name
-         */
-        const raw = window.location.search.split('to=');
-        let name = null;
+        const params = new URLSearchParams(window.location.search);
+        const fromQuery = params.get('to');
+        const fromStorage = information.get('name');
+        const name = (fromStorage ?? fromQuery ?? '').trim();
 
-        if (raw.length > 1 && raw[1].length >= 1) {
-            name = window.decodeURIComponent(raw[1]);
-        }
+        const guestName = document.getElementById('guest-name');
+        if (guestName) {
+            const message = guestName.getAttribute('data-message') ?? 'Kepada Yth';
+            const displayName = name.length > 0 ? name : 'Tamu Undangan';
 
-        if (name) {
-            const guestName = document.getElementById('guest-name');
-            const div = document.createElement('div');
-            div.classList.add('m-2');
+            const template = `
+                <div class="guest-envelope-wrapper bg-overlay-auto rounded-4 px-3 py-2 mt-2 mb-1 mx-auto text-center border">
+                    <small class="guest-envelope-label d-block text-theme-auto opacity-75 mb-1">${util.escapeHtml(message)}</small>
+                    <p class="guest-envelope-name m-0">${util.escapeHtml(displayName)}</p>
+                </div>`;
 
-            const template = `<small class="mt-0 mb-1 mx-0 p-0">${util.escapeHtml(guestName?.getAttribute('data-message'))}</small><p class="m-0 p-0" style="font-size: 1.25rem">${util.escapeHtml(name)}</p>`;
-            util.safeInnerHTML(div, template);
-
-            guestName?.appendChild(div);
+            guestName.innerHTML = '';
+            util.safeInnerHTML(guestName, template);
         }
 
         const form = document.getElementById('form-name');
         if (form) {
-            form.value = information.get('name') ?? name;
+            form.value = name;
         }
     };
 
