@@ -12,10 +12,7 @@ export const cache = (cacheName) => {
      */
     const inFlightRequests = new Map();
 
-    /**
-     * @type {ReturnType<typeof cacheWrapper>}
-     */
-    const cw = cacheWrapper(cacheName);
+    const cw = window.isSecureContext ? cacheWrapper(cacheName) : null;
 
     let ttl = 1000 * 60 * 60 * 6;
 
@@ -31,6 +28,9 @@ export const cache = (cacheName) => {
             throw new Error(res.statusText);
         }
 
+        if (!cw) {
+            return Promise.resolve(res);
+        }
         return cw.set(input, res, forceCache, ttl);
     };
 
@@ -38,13 +38,23 @@ export const cache = (cacheName) => {
      * @param {string|URL} input 
      * @returns {Promise<Response|null>}
      */
-    const has = (input) => cw.has(input);
+    const has = (input) => {
+        if (!cw) {
+            return Promise.resolve(null);
+        }
+        return cw.has(input);
+    };
 
     /**
      * @param {string|URL} input 
      * @returns {Promise<boolean>}
      */
-    const del = (input) => cw.del(input);
+    const del = (input) => {
+        if (!cw) {
+            return Promise.resolve(true);
+        }
+        return cw.del(input);
+    };
 
     /**
      * @param {string} input

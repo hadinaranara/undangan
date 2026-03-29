@@ -376,7 +376,16 @@ export const guest = (() => {
                     .then(() => progress.complete('comment'))
                     .catch(() => progress.invalid('comment'));
 
-            }).catch(() => progress.invalid('config'));
+            }).catch(() => {
+                // Keep invitation accessible and preserve comment section visibility on failed config fetch.
+                progress.complete('config', true);
+                progress.complete('comment', true);
+
+                vid.load();
+                img.load();
+                aud.load();
+                lib.load({ confetti: document.body.getAttribute('data-confetti') === 'true' });
+            });
         }
     };
 

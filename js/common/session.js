@@ -6,6 +6,23 @@ import { request, HTTP_POST, HTTP_GET, HTTP_STATUS_OK } from '../connection/requ
 export const session = (() => {
 
     /**
+     * @returns {boolean}
+     */
+    const isSupabaseDirectMode = () => {
+        const rawUrl = (document.body.getAttribute('data-url') ?? '').trim();
+        if (rawUrl.length === 0) {
+            return false;
+        }
+
+        try {
+            const url = new URL(rawUrl);
+            return /\.supabase\.co$/i.test(url.host) && !url.pathname.startsWith('/functions/v1');
+        } catch {
+            return false;
+        }
+    };
+
+    /**
      * @type {ReturnType<typeof storage>|null}
      */
     let ses = null;
@@ -53,6 +70,33 @@ export const session = (() => {
      * @returns {Promise<object>}
      */
     const guest = (token) => {
+        if (isSupabaseDirectMode()) {
+            const config = storage('config');
+            const confetti = document.body.getAttribute('data-confetti') === 'true';
+
+            config.set('is_confetti_animation', confetti);
+            config.set('can_reply', false);
+            config.set('can_edit', false);
+            config.set('can_delete', false);
+            config.set('can_like', false);
+            config.set('tz', 'Asia/Jakarta');
+
+            setToken(token);
+
+            return Promise.resolve({
+                code: HTTP_STATUS_OK,
+                data: {
+                    is_confetti_animation: confetti,
+                    can_reply: false,
+                    can_edit: false,
+                    can_delete: false,
+                    can_like: false,
+                    tz: 'Asia/Jakarta',
+                },
+                error: null,
+            });
+        }
+
         return request(HTTP_GET, '/api/v2/config')
             .withCache(1000 * 60 * 30)
             .withForceCache()

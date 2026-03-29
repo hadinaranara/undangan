@@ -7,6 +7,23 @@ import { request, HTTP_PATCH, HTTP_POST, HTTP_STATUS_CREATED } from '../../conne
 export const like = (() => {
 
     /**
+     * @returns {boolean}
+     */
+    const isSupabaseDirectMode = () => {
+        const rawUrl = (document.body.getAttribute('data-url') ?? '').trim();
+        if (rawUrl.length === 0) {
+            return false;
+        }
+
+        try {
+            const url = new URL(rawUrl);
+            return /\.supabase\.co$/i.test(url.host) && !url.pathname.startsWith('/functions/v1');
+        } catch {
+            return false;
+        }
+    };
+
+    /**
      * @type {ReturnType<typeof storage>|null}
      */
     let likes = null;
@@ -21,6 +38,9 @@ export const like = (() => {
      * @returns {Promise<void>}
      */
     const love = async (button) => {
+        if (isSupabaseDirectMode()) {
+            return;
+        }
 
         const info = button.firstElementChild;
         const heart = button.lastElementChild;

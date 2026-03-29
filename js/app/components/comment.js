@@ -12,6 +12,126 @@ import { request, HTTP_GET, HTTP_POST, HTTP_DELETE, HTTP_PUT, HTTP_STATUS_CREATE
 export const comment = (() => {
 
     /**
+     * @returns {boolean}
+     */
+    const isSupabaseDirectMode = () => {
+        const rawUrl = (document.body.getAttribute('data-url') ?? '').trim();
+        if (rawUrl.length === 0) {
+            return false;
+        }
+
+        try {
+            const url = new URL(rawUrl);
+            return /\.supabase\.co$/i.test(url.host) && !url.pathname.startsWith('/functions/v1');
+        } catch {
+            return false;
+        }
+    };
+
+    /**
+     * @returns {Headers}
+     */
+    const supabaseHeaders = () => {
+        const token = document.body.getAttribute('data-key') ?? '';
+        return new Headers({
+            'apikey': token,
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+        });
+    };
+
+    /**
+     * @returns {string[]}
+     */
+    const supabaseTableCandidates = () => {
+        const preferred = (document.body.getAttribute('data-table') ?? 'comment').trim();
+        return [...new Set([preferred, 'comment', 'comments'].filter((v) => v.length > 0))];
+    };
+
+    /**
+     * @param {string} value
+     * @returns {string}
+     */
+    const toLocalDateText = (value) => {
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) {
+            return String(value ?? '');
+        }
+
+        return date.toLocaleString('id-ID', {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+    };
+
+    /**
+     * @param {any} row
+     * @returns {ReturnType<typeof dto.getCommentResponse>}
+     */
+    const mapSupabaseRowToComment = (row) => {
+        const uuid = String(row.uuid ?? row.id ?? crypto.randomUUID());
+
+        return dto.getCommentResponse({
+            uuid,
+            own: uuid,
+            name: String(row.name ?? 'Guest'),
+            presence: Boolean(row.presence ?? true),
+            comment: String(row.comment ?? ''),
+            created_at: toLocalDateText(row.created_at ?? row.createdAt ?? new Date().toISOString()),
+            is_admin: false,
+            is_parent: true,
+            gif_url: null,
+            ip: null,
+            user_agent: null,
+            comments: [],
+            like_count: 0,
+        });
+    };
+
+    /**
+     * @returns {Promise<ReturnType<typeof dto.getCommentsResponseV2>>}
+     */
+    const showSupabase = async () => {
+        let lastErr = null;
+
+        for (const table of supabaseTableCandidates()) {
+            const base = new URL(`/rest/v1/${table}`, document.body.getAttribute('data-url'));
+            base.searchParams.set('select', '*');
+            base.searchParams.set('order', 'created_at.desc.nullslast');
+            base.searchParams.set('limit', String(pagination.getPer()));
+            base.searchParams.set('offset', String(pagination.getNext()));
+
+            const headers = supabaseHeaders();
+            headers.set('Prefer', 'count=exact');
+
+            const res = await fetch(base, {
+                method: 'GET',
+                headers,
+            });
+
+            if (!res.ok) {
+                lastErr = res;
+                continue;
+            }
+
+            const rows = await res.json();
+            const contentRange = res.headers.get('content-range') ?? '0-0/0';
+            const total = Number(contentRange.split('/')[1] ?? rows.length);
+
+            return dto.getCommentsResponseV2({
+                count: Number.isNaN(total) ? rows.length : total,
+                lists: rows.map(mapSupabaseRowToComment),
+            });
+        }
+
+        throw new Error(lastErr ? 'Tabel komentar Supabase tidak ditemukan atau tidak bisa diakses.' : 'Gagal mengambil data komentar dari Supabase.');
+    };
+
+    /**
      * @type {ReturnType<typeof storage>|null}
      */
     let owns = null;
@@ -193,6 +313,46 @@ export const comment = (() => {
      * @returns {Promise<ReturnType<typeof dto.getCommentsResponse>>}
      */
     const show = () => {
+
+        if (isSupabaseDirectMode()) {
+            lastRender.forEach((u) => {
+                like.removeListener(u);
+            });
+
+            if (comments.getAttribute('data-loading') === 'false') {
+                comments.setAttribute('data-loading', 'true');
+                comments.innerHTML = card.renderLoading().repeat(pagination.getPer());
+            }
+
+            return showSupabase().then(async (data) => {
+                comments.setAttribute('data-loading', 'false');
+
+                if (data.lists.length === 0) {
+                    comments.innerHTML = onNullComment();
+                    pagination.setTotal(data.count);
+                    comments.dispatchEvent(new Event('undangan.comment.result'));
+                    comments.dispatchEvent(new Event('undangan.comment.done'));
+                    return { data };
+                }
+
+                lastRender.splice(0, lastRender.length, ...data.lists.map((i) => i.uuid));
+                showHide.set('hidden', traverse(data.lists, []));
+
+                util.safeInnerHTML(comments, await card.renderContentMany(data.lists));
+
+                pagination.setTotal(data.count);
+                comments.dispatchEvent(new Event('undangan.comment.result'));
+                comments.dispatchEvent(new Event('undangan.comment.done'));
+
+                return { data };
+            }).catch((err) => {
+                comments.setAttribute('data-loading', 'false');
+                comments.innerHTML = onNullComment();
+                util.notify(err.message ?? 'Gagal memuat komentar dari Supabase.').warning();
+                comments.dispatchEvent(new Event('undangan.comment.done'));
+                throw err;
+            });
+        }
 
         // remove all event listener.
         lastRender.forEach((u) => {
@@ -420,6 +580,79 @@ export const comment = (() => {
      * @returns {Promise<void>}
      */
     const send = async (button) => {
+        if (isSupabaseDirectMode()) {
+            const id = button.getAttribute('data-uuid');
+            if (id) {
+                util.notify('Reply komentar belum didukung untuk mode Supabase langsung.').warning();
+                return;
+            }
+
+            const name = document.getElementById('form-name');
+            const presence = document.getElementById('form-presence');
+            const form = document.getElementById('form-comment');
+
+            if (!name.value?.trim()) {
+                util.notify('Name cannot be empty.').warning();
+                return;
+            }
+
+            if (presence && presence.value === '0') {
+                util.notify('Please select your attendance status.').warning();
+                return;
+            }
+
+            if (!form.value?.trim()) {
+                util.notify('Comments cannot be empty.').warning();
+                return;
+            }
+
+            const btn = util.disableButton(button);
+
+            try {
+                const headers = supabaseHeaders();
+                headers.set('Prefer', 'return=representation');
+
+                let saved = false;
+                for (const table of supabaseTableCandidates()) {
+                    const url = new URL(`/rest/v1/${table}`, document.body.getAttribute('data-url'));
+                    const res = await fetch(url, {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({
+                            name: name.value.trim(),
+                            presence: presence ? presence.value === '1' : true,
+                            comment: form.value.trim(),
+                        }),
+                    });
+
+                    if (res.ok) {
+                        saved = true;
+                        break;
+                    }
+                }
+
+                if (!saved) {
+                    throw new Error('Gagal menyimpan komentar ke Supabase. Periksa nama tabel dan RLS policy.');
+                }
+
+                form.value = '';
+
+                if (pagination.reset()) {
+                    await show();
+                    comments.scrollIntoView();
+                } else {
+                    await show();
+                    comments.scrollIntoView();
+                }
+            } catch (err) {
+                util.notify(err.message ?? 'Gagal menyimpan komentar.').warning();
+            } finally {
+                btn.restore();
+            }
+
+            return;
+        }
+
         const id = button.getAttribute('data-uuid');
 
         const name = document.getElementById('form-name');

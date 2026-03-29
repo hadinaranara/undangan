@@ -54,7 +54,9 @@ export const pool = (() => {
          */
         init: (callback, lists = []) => {
             if (!window.isSecureContext) {
-                throw new Error('this application required secure context');
+                console.warn('Cache unavailable: requires secure context (HTTPS)');
+                callback();
+                return;
             }
 
             cachePool = new Map();
@@ -67,7 +69,28 @@ export const pool = (() => {
  * @param {string} cacheName 
  */
 export const cacheWrapper = (cacheName) => {
-    const cacheObject = pool.getInstance(cacheName);
+    const getCacheObject = () => {
+        if (!window.isSecureContext) {
+            console.warn(`Cache disabled for ${cacheName}: insecure context`);
+            return {
+                put: () => Promise.resolve(),
+                match: () => Promise.resolve(null),
+                delete: () => Promise.resolve(true),
+            };
+        }
+        try {
+            return pool.getInstance(cacheName);
+        } catch (e) {
+            console.warn(`Cache pool not ready for ${cacheName}:`, e);
+            return {
+                put: () => Promise.resolve(),
+                match: () => Promise.resolve(null),
+                delete: () => Promise.resolve(true),
+            };
+        }
+    };
+
+    const cacheObject = getCacheObject();
 
     /**
      * @param {string|URL} input 
@@ -117,11 +140,23 @@ export const cacheWrapper = (cacheName) => {
             return null;
         }
 
-        const maxAge = res.headers.get('Cache-Control').match(/max-age=(\d+)/)[1];
-        const expTime = Date.parse(res.headers.get('Date')) + (parseInt(maxAge) * 1000);
+        const cc = res.headers.get('Cache-Control');
+            if (!cc) {
+                return null;
+            }
+        const maxAgeMatch = cc.match(/max-age=(\d+)/);
+            if (!maxAgeMatch) {
+                return null;
+            }
+        const maxAge = maxAgeMatch[1];
+        const dateStr = res.headers.get('Date');
+            if (!dateStr) {
+                return null;
+            }
+            const expTime = Date.parse(dateStr) + (parseInt(maxAge) * 1000);
 
         return Date.now() > expTime ? null : res;
-    });
+    }).catch(() => null);
 
     /**
      * @param {string|URL} input 
@@ -142,11 +177,51 @@ export const cacheWrapper = (cacheName) => {
  */
 export const request = (method, path) => {
 
+    /**
+     * @param {string} inputPath
+     * @returns {URL}
+     */
+    const resolveRequestUrl = (inputPath) => {
+        const rawBase = (document.body.getAttribute('data-url') ?? '').trim();
+
+        // Absolute path should be fetched directly without touching configured base URL.
+        if (/^https?:\/\//i.test(inputPath)) {
+            return new URL(inputPath);
+        }
+
+        if (rawBase.length === 0) {
+            return new URL(inputPath, window.location.origin);
+        }
+
+        const baseUrl = new URL(rawBase);
+        const isSupabaseProjectRoot = /\.supabase\.co$/i.test(baseUrl.host)
+            && (baseUrl.pathname === '/' || baseUrl.pathname.length === 0);
+
+        let normalizedPath = inputPath;
+
+        // Convenience mode: allow plain https://<project>.supabase.co as data-url.
+        if (isSupabaseProjectRoot && inputPath.startsWith('/api/')) {
+            normalizedPath = `/functions/v1${inputPath}`;
+        }
+
+        const basePath = baseUrl.pathname.replace(/\/+$/, '');
+        const reqPath = normalizedPath.replace(/^\/+/, '');
+        baseUrl.pathname = `${basePath}/${reqPath}`.replace(/\/{2,}/g, '/');
+        baseUrl.search = '';
+        baseUrl.hash = '';
+
+        return baseUrl;
+    };
+
     const ac = new AbortController();
     const req = {
         signal: ac.signal,
         credential: 'include',
-        headers: new Headers(defaultJSON),
+        headers: new Headers({
+    ...defaultJSON,
+    'apikey': document.body.getAttribute('data-key'),  // Anon key dari data-key
+    'Authorization': `Bearer ${document.body.getAttribute('data-key')}`,  // Bearer token
+}),
         method: String(method).toUpperCase(),
     };
 
@@ -326,7 +401,7 @@ export const request = (method, path) => {
                 Object.keys(defaultJSON).forEach((k) => req.headers.delete(k));
             }
 
-            return baseFetch(new URL(path, document.body.getAttribute('data-url'))).then((res) => {
+            return baseFetch(resolveRequestUrl(path)).then((res) => {
                 if (downName && res.ok) {
                     return baseDownload(res).then((r) => ({
                         code: r.status,
@@ -452,6 +527,13 @@ export const request = (method, path) => {
         token(token) {
             if (token.split('.').length === 3) {
                 req.headers.append('Authorization', 'Bearer ' + token);
+                return this;
+            }
+
+            // Supabase publishable/secret keys are not JWTs but should be used as apikey/bearer.
+            if (token.startsWith('sb_publishable_') || token.startsWith('sb_secret_')) {
+                req.headers.set('apikey', token);
+                req.headers.set('Authorization', `Bearer ${token}`);
                 return this;
             }
 
